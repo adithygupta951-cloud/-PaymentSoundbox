@@ -1,0 +1,79 @@
+package com.example.paymentsoundbox
+
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.speech.tts.TextToSpeech
+import java.util.Locale
+import java.util.regex.Pattern
+
+class PaymentNotificationService : NotificationListenerService(), TextToSpeech.OnInitListener {
+
+    private lateinit var tts: TextToSpeech
+    private var isTtsReady = false
+
+    // प्रमुख UPI ऐप्स के पैकेज नाम
+    private val upiPackages = setOf(
+        "com.phonepe.app",
+        "com.google.android.apps.nbu.paisa.user",
+        "net.one97.paytm",
+        "com.bharatpe.app",
+        "in.org.npci.upiapp",
+        "in.amazon.mShop.android.shopping"
+    )
+
+    override fun onCreate() {
+        super.onCreate()
+        tts = TextToSpeech(this, this)
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            tts.language = Locale("hi", "IN")
+            isTtsReady = true
+        }
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        super.onNotificationPosted(sbn)
+        if (sbn == null || !isTtsReady) return
+
+        val packageName = sbn.packageName
+        if (!upiPackages.contains(packageName)) return
+
+        val extras = sbn.notification.extras
+        val title = extras.getCharSequence("android.title")?.toString() ?: ""
+        val text = extras.getCharSequence("android.text")?.toString() ?: ""
+        val fullMessage = "$title $text"
+
+        // चेक करें कि नोटिफिकेशन पैसे मिलने का है या नहीं
+        val lowerMsg = fullMessage.lowercase(Locale.getDefault())
+        if (lowerMsg.contains("received") || lowerMsg.contains("paid you") || lowerMsg.contains("credited") || lowerMsg.contains("प्राप्त")) {
+            val amount = extractAmount(fullMessage)
+            if (amount != null) {
+                speak("$amount रुपये प्राप्त हुए")
+            }
+        }
+    }
+
+    private fun extractAmount(message: String): String? {
+        // ₹, Rs, Rs., INR के बाद आने वाली संख्या निकालने के लिए
+        val pattern = Pattern.compile("(?:₹|Rs\\.?|INR)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)", Pattern.CASE_INSENSITIVE)
+        val matcher = pattern.matcher(message)
+        if (matcher.find()) {
+            return matcher.group(1)?.replace(",", "")
+        }
+        return null
+    }
+
+    private fun speak(text: String) {
+        tts.speak(text, TextToSpeech.QUEUE_ADD, null, null)
+    }
+
+    override fun onDestroy() {
+        if (::tts.isInitialized) {
+            tts.stop()
+            tts.shutdown()
+        }
+        super.onDestroy()
+    }
+}
